@@ -2,144 +2,157 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 import joblib
-import os
+from datetime import datetime
 
-# ── Page config ────────────────────────────────────────────────────────────────
+# ====================== Page Configuration ======================
 st.set_page_config(
-    page_title="Sudan Refugee & Disaster Predictor",
+    page_title="Sudan Disaster Predictor",
     page_icon="🇸🇩",
-    layout="centered",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# ── Title ──────────────────────────────────────────────────────────────────────
-st.title("🇸🇩 Sudan Refugee & Disaster Prediction Dashboard")
-st.markdown(
-    "This app uses **Random Forest** models trained on Sudan data (2000–2022) "
-    "to predict three key indicators based on the selected year."
-)
-st.divider()
+# ====================== Custom CSS for better look ======================
+st.markdown("""
+    <style>
+        .main-header {
+            font-size: 42px;
+            font-weight: bold;
+            color: #1E3A8A;
+            text-align: center;
+        }
+        .subheader {
+            font-size: 24px;
+            color: #334155;
+        }
+        .stMetric {
+            background-color: #f8fafc;
+            border-radius: 10px;
+            padding: 10px;
+        }
+    </style>
+""", unsafe_allow_html=True)
 
-# ── Load models (with helpful error if .pkl files are missing) ─────────────────
-MODEL_FILES = {
-    "UHC Service Coverage Index": "model_UHC.pkl",
-    "Yearly Events Total":        "model_events.pkl",
-    "Yearly Fatalities Total":    "model_3.pkl",
-}
+# ====================== Title ======================
+st.markdown('<p class="main-header">🇸🇩 Sudan Refugee & Disaster Predictor</p>', unsafe_allow_html=True)
+st.markdown("### نموذج التنبؤ بمؤشرات الكوارث والصحة في السودان")
 
-models = {}
-missing = []
+st.markdown("---")
 
-BASE_DIR = os.path.dirname(__file__)
+# ====================== Load Models ======================
+@st.cache_resource
+def load_models():
+    try:
+        models = {
+            "UHC": joblib.load("model_UHC.pkl"),
+            "Events": joblib.load("model_events.pkl"),
+            "Fatalities": joblib.load("model_3.pkl")
+        }
+        return models
+    except Exception as e:
+        st.error(f"❌ خطأ في تحميل الموديلات: {e}")
+        st.stop()
 
-for label, fname in MODEL_FILES.items():
-    path = os.path.join(BASE_DIR, fname)
+models = load_models()
 
-    if os.path.exists(path):
-        models[label] = joblib.load(path)
-    else:
-        missing.append(fname)
-
-if missing:
-    st.error(
-        f"❌ The following model files were not found in the current directory:\n\n"
-        + "\n".join(f"  • `{f}`" for f in missing)
-        + "\n\nPlease make sure the `.pkl` files are uploaded with your app."
-    )
-    st.stop()
+# ====================== Sidebar ======================
+with st.sidebar:
+    st.image("https://upload.wikimedia.org/wikipedia/commons/0/01/Flag_of_Sudan.svg", width=120)
+    st.header("🔧 المدخلات")
     
-# ── Sidebar – inputs ───────────────────────────────────────────────────────────
-st.sidebar.header("🔧 Prediction Inputs")
-
-year = st.sidebar.slider(
-    "Select Year",
-    min_value=2000,
-    max_value=2030,
-    value=2024,
-    step=1,
-)
-
-st.sidebar.markdown("---")
-st.sidebar.info(
-    "**Models trained on:** 2000 – 2022\n\n"
-    "Years beyond 2022 are **extrapolations** – interpret with caution."
-)
-
-# ── Predict ────────────────────────────────────────────────────────────────────
-X_input = np.array([[year]])
-
-# Model 1 – UHC (log-transformed during training, need exp-1 to invert)
-pred_UHC_log    = models["UHC Service Coverage Index"].predict(X_input)[0]
-pred_UHC        = np.expm1(pred_UHC_log)          # invert log1p
-
-# Model 2 – Events (log-transformed)
-pred_events_log = models["Yearly Events Total"].predict(X_input)[0]
-pred_events     = np.expm1(pred_events_log)
-
-# Model 3 – Fatalities (uses Events as feature, so feed log-transformed events)
-X_fatalities    = np.array([[pred_events_log]])
-pred_fat_log    = models["Yearly Fatalities Total"].predict(X_fatalities)[0]
-pred_fatalities = np.expm1(pred_fat_log)
-
-# ── Results ────────────────────────────────────────────────────────────────────
-st.subheader(f"📊 Predictions for Year **{year}**")
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    st.metric(
-        label="🏥 UHC Service Coverage Index",
-        value=f"{pred_UHC:.2f}",
-        help="Universal Health Coverage index (0–100 scale)",
+    year = st.slider("اختر السنة", min_value=2000, max_value=2035, value=2025, step=1)
+    
+    st.markdown("---")
+    
+    uhc_manual = st.number_input(
+        "مؤشر التغطية الصحية (UHC) - اختياري",
+        min_value=0.0,
+        max_value=100.0,
+        value=45.0,
+        step=0.1,
+        help="أدخلي قيمة معروفة إذا أردتِ تجاوز التنبؤ التلقائي"
+    )
+    
+    events_manual = st.number_input(
+        "عدد الأحداث السنوية - اختياري",
+        min_value=0,
+        max_value=10000,
+        value=0,
+        step=1,
+        help="أدخلي رقم الأحداث إذا أردتِ استخدام قيمة يدوية"
     )
 
-with col2:
-    st.metric(
-        label="⚠️ Yearly Disaster Events",
-        value=f"{int(round(pred_events))}",
-        help="Predicted number of disaster events",
-    )
+    st.markdown("---")
+    st.caption(f"التاريخ الحالي: {datetime.now().strftime('%Y-%m-%d')}")
 
-with col3:
-    st.metric(
-        label="💀 Yearly Fatalities",
-        value=f"{int(round(pred_fatalities))}",
-        help="Predicted number of fatalities from disasters",
-    )
+# ====================== Main Content ======================
+col_title1, col_title2 = st.columns([3,1])
+with col_title1:
+    st.subheader(f"📊 التنبؤ لعام **{year}**")
 
-st.divider()
+# ====================== Prediction ======================
+if st.button("🚀 ابدأ التنبؤ", type="primary", use_container_width=True):
+    
+    with st.spinner("جاري حساب التنبؤات..."):
+        
+        # Predict Events
+        X_year = np.array([[year]])
+        events_pred = np.expm1(models["Events"].predict(X_year)[0])
+        
+        # Use manual events if provided
+        if events_manual > 0:
+            events_pred = events_manual
+        
+        # Predict Fatalities
+        X_fat = np.array([[np.log1p(events_pred)]])
+        fat_pred = np.expm1(models["Fatalities"].predict(X_fat)[0])
+        
+        # Predict UHC
+        uhc_pred = np.expm1(models["UHC"].predict(X_year)[0])
+        if uhc_manual > 0:
+            uhc_pred = uhc_manual
 
-# ── Trend chart over a range ───────────────────────────────────────────────────
-st.subheader("📈 Trend Over Time (2000 – 2030)")
+    # ====================== Results ======================
+    st.success("### ✅ تم التنبؤ بنجاح")
+    
+    c1, c2, c3 = st.columns(3, gap="large")
+    
+    with c1:
+        st.metric(
+            label="🏥 مؤشر التغطية الصحية (UHC)",
+            value=f"{uhc_pred:.2f}",
+            delta="من 100"
+        )
+    
+    with c2:
+        st.metric(
+            label="⚠️ عدد الأحداث السنوية",
+            value=f"{int(round(events_pred)):,}"
+        )
+    
+    with c3:
+        st.metric(
+            label="💀 عدد الوفيات المتوقع",
+            value=f"{int(round(fat_pred)):,}"
+        )
 
-years_range = np.arange(2000, 2031).reshape(-1, 1)
+    st.markdown("---")
 
-uhc_vals  = np.expm1(models["UHC Service Coverage Index"].predict(years_range))
-ev_logs   = models["Yearly Events Total"].predict(years_range)
-ev_vals   = np.expm1(ev_logs)
-fat_vals  = np.expm1(models["Yearly Fatalities Total"].predict(ev_logs.reshape(-1,1)))
+    # ====================== Interpretation ======================
+    st.subheader("📌 تفسير النتائج")
+    st.info(f"""
+    - **UHC**: كلما زادت القيمة كلما كانت الخدمات الصحية أفضل.  
+    - **عدد الأحداث**: التنبؤ بعدد الكوارث أو الأحداث السنوية.  
+    - **عدد الوفيات**: يعتمد بشكل أساسي على عدد الأحداث.
+    """)
 
-chart_df = pd.DataFrame({
-    "Year":                     years_range.flatten(),
-    "UHC Index":                uhc_vals,
-    "Disaster Events":          ev_vals,
-    "Fatalities":               fat_vals,
-}).set_index("Year")
+else:
+    st.info("👈 اضغطي على زر **ابدأ التنبؤ** بعد اختيار السنة والقيم المطلوبة")
 
-tab1, tab2, tab3 = st.tabs(["🏥 UHC Index", "⚠️ Disaster Events", "💀 Fatalities"])
-
-with tab1:
-    st.line_chart(chart_df[["UHC Index"]])
-
-with tab2:
-    st.line_chart(chart_df[["Disaster Events"]])
-
-with tab3:
-    st.line_chart(chart_df[["Fatalities"]])
-
-# ── Footer ─────────────────────────────────────────────────────────────────────
-st.divider()
+# ====================== Footer ======================
+st.markdown("---")
 st.caption(
-    "Models: Random Forest Regressor (scikit-learn) | "
-    "Features log-transformed with log1p during training. | "
+    "تم التطوير باستخدام Random Forest Regressor | "
+    "البيانات من 2000 إلى 2022 | "
     "Built with Streamlit 🎈"
 )
